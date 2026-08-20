@@ -27,7 +27,7 @@ class BluetoothPrinterDevice {
 
 class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInput> {
   // ignore: unused_element
-  BluetoothPrinterConnector._({this.address = "", this.isBle = false}) {
+  BluetoothPrinterConnector._() : isBle = false, address = "" {
     if (Platform.isAndroid)
       flutterPrinterChannel.setMethodCallHandler((MethodCall call) {
         _methodStreamController.add(call);
