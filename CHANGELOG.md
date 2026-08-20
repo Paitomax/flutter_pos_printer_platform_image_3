@@ -1,3 +1,11 @@
+## 1.2.8
+
+* Update network_info_plus to ^8.2.1 (unblocks win32 6 / AGP 9 apps)
+* Migrate Android build to built-in Kotlin: no longer applies kotlin-android
+  (Kotlin compilation provided by AGP 9 built-in Kotlin or by the Flutter
+  Gradle plugin when android.builtInKotlin=false)
+* Requires Flutter 3.44+
+
 ## 1.2.4
 
 * Relax rxdart version to allow library usage in FlutterFlow app builder
