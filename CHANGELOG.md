@@ -1,3 +1,15 @@
+## 1.2.10
+
+* iOS: ship GSDK as an XCFramework (`ios/GSDK.xcframework`) with a proper
+  simulator slice. The vendored `libGSDK.a` arm64 slice is device-only, which
+  broke linking on Apple Silicon simulators once apps stopped excluding arm64
+  (and iOS 27 simulator runtimes no longer run x86_64 apps at all). The device
+  slice is byte-identical to the original arm64 slice; the simulator slice is
+  the same code re-stamped with `ld -r -platform_version ios-simulator`.
+  Linking now resolves each platform to its slice through
+  `LIBRARY_SEARCH_PATHS` instead of `vendored_libraries`.
+* Bump image to ^4.13.1.
+
 ## 1.2.8
 
 * Update network_info_plus to ^8.2.1 (unblocks win32 6 / AGP 9 apps)
