@@ -1,0 +1,42 @@
+#import <CoreBluetooth/CoreBluetooth.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, BLEPrinterConnectionState) {
+    BLEPrinterConnectionStateNone = 0,
+    BLEPrinterConnectionStateConnecting = 1,
+    BLEPrinterConnectionStateConnected = 2,
+};
+
+extern NSErrorDomain const BLEPrinterErrorDomain;
+
+typedef NS_ERROR_ENUM(BLEPrinterErrorDomain, BLEPrinterError) {
+    BLEPrinterErrorNotConnected = 1,
+    BLEPrinterErrorDisconnected = 2,
+    BLEPrinterErrorWriteTimeout = 3,
+};
+
+/// BLE link to a thermal printer. Every method must be called on the main
+/// thread; every block is called on the main thread.
+@interface BLEPrinterCentral : NSObject
+
+@property(nonatomic, copy, nullable) void (^onDiscover)(CBPeripheral *peripheral);
+@property(nonatomic, copy, nullable) void (^onStateChange)(BLEPrinterConnectionState state);
+@property(nonatomic, readonly) BOOL isConnected;
+
+- (void)startScan;
+- (void)stopScan;
+
+/// Completes with YES only when the printer is connected and its write
+/// characteristic was found, so data can be sent right away.
+- (void)connectToIdentifier:(NSString *)identifier completion:(void (^)(BOOL connected))completion;
+
+/// Completes with nil only after every byte was sent, each chunk confirmed by
+/// the printer when its characteristic supports write with response.
+- (void)writeData:(NSData *)data completion:(void (^)(NSError *_Nullable error))completion;
+
+- (void)disconnectWithCompletion:(void (^)(void))completion;
+
+@end
+
+NS_ASSUME_NONNULL_END

@@ -1,3 +1,22 @@
+## 1.2.11
+
+* iOS: Bluetooth printing no longer goes through the GSDK binary. The plugin
+  now talks to CoreBluetooth directly (`BLEPrinterCentral`).
+  * `send` completes only after every byte was sent, and returns `false` when
+    the transfer fails (disconnection, write error, or a printer that stops
+    accepting data for 10 seconds). Before, it returned `true` as soon as the
+    data was queued, so a disconnect right after printing cut the receipt
+    (more often with a logo) and the failure was never reported.
+    `BluetoothPrinterConnector.lastSendError` has the reason.
+  * Data is sent in chunks that fit the negotiated MTU, one at a time, waiting
+    for the printer's confirmation (or, on printers that only accept writes
+    without response, for room in the system's send buffer).
+  * The write characteristic is found by its properties, with the known
+    printer services first, instead of a fixed list of two services.
+  * Connecting no longer needs a scan when iOS already knows the printer.
+* iOS: removed `GSDK.xcframework`, `libGSDK.a` and the `CBCentralManager`
+  method swizzling. Minimum iOS version is now 13.0.
+
 ## 1.2.10
 
 * iOS: ship GSDK as an XCFramework (`ios/GSDK.xcframework`) with a proper

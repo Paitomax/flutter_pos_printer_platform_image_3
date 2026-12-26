@@ -227,9 +227,8 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
       await flutterPrinterChannel.invokeMethod('disconnect');
     } else if (Platform.isIOS) {
       await iosChannel.invokeMethod('disconnect');
-      // Give CoreBluetooth time to process the disconnection asynchronously.
-      // The GSDK's BLEConnecter internally calls cancelPeripheralConnection:
-      // which can crash if a new connectPeripheral: is called too soon.
+      // The link is already closed here. The pause gives the printer time to
+      // start advertising again before the next connection.
       await Future.delayed(Duration(milliseconds: delayMs ?? 1000));
     }
     return false;
@@ -237,8 +236,16 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
 
   Future<dynamic> destroy() => iosChannel.invokeMethod('destroy');
 
+  /// Why the last [send] returned false, when the platform reported a reason.
+  Object? get lastSendError => _lastSendError;
+  Object? _lastSendError;
+
+  /// On iOS, completes only after every byte left the phone, each chunk
+  /// confirmed by the printer when it supports confirmation: true means the
+  /// data was sent, not just queued.
   @override
   Future<bool> send(List<int> bytes) async {
+    _lastSendError = null;
     try {
       if (Platform.isAndroid) {
         // final connected = await _connect();
@@ -246,15 +253,13 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
         Map<String, dynamic> params = {"bytes": bytes};
         return await flutterPrinterChannel.invokeMethod('sendDataByte', params);
       } else if (Platform.isIOS) {
-        Map<String, Object> args = Map();
-        args['bytes'] = bytes;
-        args['length'] = bytes.length;
-        await iosChannel.invokeMethod('writeData', args);
+        await iosChannel.invokeMethod('writeData', {'bytes': Uint8List.fromList(bytes)});
         return true;
       } else {
         return false;
       }
     } catch (e) {
+      _lastSendError = e;
       print('[BluetoothPrinterConnector] send error: $e');
       return false;
     }
