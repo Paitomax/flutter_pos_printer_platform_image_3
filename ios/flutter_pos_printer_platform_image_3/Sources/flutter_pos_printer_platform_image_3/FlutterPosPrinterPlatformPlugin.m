@@ -52,8 +52,9 @@
   } else if ([@"isOn" isEqualToString:call.method]) {
     result(@(YES));
   } else if ([@"startScan" isEqualToString:call.method]) {
-    [self.central startScan];
-    result(nil);
+    [self.central startScanWithCompletion:^(NSError *error) {
+      result(error == nil ? nil : [FlutterPosPrinterPlatformPlugin flutterErrorFrom:error fallbackCode:@"SCAN_ERROR"]);
+    }];
   } else if ([@"stopScan" isEqualToString:call.method]) {
     [self.central stopScan];
     result(nil);
@@ -65,8 +66,8 @@
                                  details:nil]);
       return;
     }
-    [self.central connectToIdentifier:address completion:^(BOOL connected) {
-      result(@(connected));
+    [self.central connectToIdentifier:address completion:^(NSError *error) {
+      result(error == nil ? @(YES) : [FlutterPosPrinterPlatformPlugin flutterErrorFrom:error fallbackCode:@"CONNECT_ERROR"]);
     }];
   } else if ([@"disconnect" isEqualToString:call.method]) {
     [self.central disconnectWithCompletion:^{
@@ -81,20 +82,19 @@
       return;
     }
     [self.central writeData:bytes.data completion:^(NSError *error) {
-      if (error == nil) {
-        result(nil);
-        return;
-      }
-      result([FlutterError errorWithCode:[FlutterPosPrinterPlatformPlugin codeForWriteError:error]
-                                 message:error.localizedDescription
-                                 details:nil]);
+      result(error == nil ? nil : [FlutterPosPrinterPlatformPlugin flutterErrorFrom:error fallbackCode:@"WRITE_ERROR"]);
     }];
   } else {
     result(FlutterMethodNotImplemented);
   }
 }
 
-+ (NSString *)codeForWriteError:(NSError *)error {
++ (FlutterError *)flutterErrorFrom:(NSError *)error fallbackCode:(NSString *)fallbackCode {
+  NSString *code = [FlutterPosPrinterPlatformPlugin codeForError:error] ?: fallbackCode;
+  return [FlutterError errorWithCode:code message:error.localizedDescription details:nil];
+}
+
++ (NSString *)codeForError:(NSError *)error {
   if ([error.domain isEqualToString:BLEPrinterErrorDomain]) {
     switch ((BLEPrinterError)error.code) {
       case BLEPrinterErrorNotConnected:
@@ -103,9 +103,17 @@
         return @"DISCONNECTED";
       case BLEPrinterErrorWriteTimeout:
         return @"WRITE_TIMEOUT";
+      case BLEPrinterErrorBluetoothOff:
+        return @"BLUETOOTH_OFF";
+      case BLEPrinterErrorPermissionDenied:
+        return @"PERMISSION_DENIED";
+      case BLEPrinterErrorNotFound:
+        return @"NOT_FOUND";
+      case BLEPrinterErrorConnectFailed:
+        break;
     }
   }
-  return @"WRITE_ERROR";
+  return nil;
 }
 
 @end

@@ -1,3 +1,23 @@
+## 1.2.14
+
+* Android and iOS: added `BluetoothPrinterConnector.lastConnectError`, which
+  tells why `connect` returned `false`: Bluetooth off, permission denied or
+  printer not found.
+* Android and iOS: added `BluetoothPrinterConnector.lastDiscoveryError`, which
+  tells why `discovery` could not run: Bluetooth off or permission denied.
+* Android and iOS: `discovery` waits for the user to answer the permission
+  prompt (and, on Android, the prompt to turn on Bluetooth) and only then counts
+  the timeout. Before, the first search could end while the prompt was still
+  open.
+* Android: `discovery` ends as soon as the paired devices are listed, instead of
+  waiting for the timeout.
+* Android: only the BLE scan requires the location permission now. Listing the
+  paired devices, connecting and printing do not.
+* Android: removed the "Bluetooth connection lost" toast. It also appeared after
+  every successful print, when the app itself disconnects.
+* Android: fixed a crash (`StackOverflowError`) when connecting again while the
+  permission prompt was still open.
+
 ## 1.2.13
 
 * iOS: `PrinterManager.disconnect` now passes `delayMs` to the Bluetooth

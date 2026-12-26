@@ -55,8 +55,12 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
     private var context: Context? = null
     private var currentActivity: Activity? = null
     private var requestPermissionBT: Boolean = false
+    private var isPermissionPromptOpen: Boolean = false
     private var isBle: Boolean = false
     private var isScan: Boolean = false
+
+    // Search waiting for the user to answer the permission or the Bluetooth prompt
+    private var pendingScan: Result? = null
     lateinit var adapter: USBPrinterService
     private lateinit var bluetoothService: BluetoothService
 
@@ -119,7 +123,7 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
                             if (msg.obj != null)
                                 try {
                                     val result = msg.obj as Result?
-                                    result?.success(false)
+                                    result?.error(ERROR_NOT_FOUND, "Printer did not answer", null)
                                 } catch (e: Exception) {
                                 }
                             eventSink?.success(0)
@@ -265,19 +269,12 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
             call.method.equals("getBluetoothList") -> {
                 isBle = false
                 isScan = true
-                if (verifyIsBluetoothIsOn()) {
-                    bluetoothService.cleanHandlerBtBle()
-                    bluetoothService.scanBluDevice(channel!!)
-                    result.success(null)
-                }
+                scan(result)
             }
             call.method.equals("getBluetoothLeList") -> {
                 isBle = true
                 isScan = true
-                if (verifyIsBluetoothIsOn()) {
-                    bluetoothService.scanBleDevice(channel!!)
-                    result.success(null)
-                }
+                scan(result)
             }
 
             call.method.equals("onStartConnection") -> {
@@ -287,8 +284,10 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
                 if (verifyIsBluetoothIsOn()) {
                     bluetoothService.setHandler(bluetoothHandler)
                     bluetoothService.onStartConnection(context!!, address!!, result, isBle = isBle!!, autoConnect = autoConnect)
+                } else if (hasPermissions(context, *requiredPermissions())) {
+                    result.error(ERROR_BLUETOOTH_OFF, "Bluetooth is off", null)
                 } else {
-                    result.success(false)
+                    result.error(ERROR_PERMISSION_DENIED, "Bluetooth permission denied", null)
                 }
             }
 
@@ -364,12 +363,46 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
             if (!bluetoothService.mBluetoothAdapter.isEnabled) {
                 if (requestPermissionBT) return false
                 val enableBtIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
-                currentActivity?.let { startActivityForResult(it, enableBtIntent, PERMISSION_ENABLE_BLUETOOTH, null) }
-                requestPermissionBT = true
+                currentActivity?.let {
+                    startActivityForResult(it, enableBtIntent, PERMISSION_ENABLE_BLUETOOTH, null)
+                    requestPermissionBT = true
+                }
                 return false
             }
         } else return false
         return true
+    }
+
+    /**
+     * Answers when the search starts or cannot run, which can be only after the
+     * user answers the system prompts. Paired devices come in the answer; BLE
+     * devices are reported one by one, as they are found.
+     */
+    private fun scan(result: Result) {
+        pendingScan?.success(null)
+        pendingScan = result
+        if (!verifyIsBluetoothIsOn()) return
+
+        pendingScan = null
+        if (isBle) {
+            bluetoothService.scanBleDevice(channel!!)
+            result.success(null)
+        } else {
+            bluetoothService.cleanHandlerBtBle()
+            result.success(bluetoothService.pairedDevices())
+        }
+    }
+
+    private fun resumeScan() {
+        val result = pendingScan ?: return
+        pendingScan = null
+        isScan = true
+        scan(result)
+    }
+
+    private fun failScan(code: String, message: String) {
+        pendingScan?.error(code, message, null)
+        pendingScan = null
     }
 
     private fun getUSBDeviceList(result: Result) {
@@ -428,24 +461,31 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
         result.success(true)
     }
 
-    private fun checkPermissions(): Boolean {
-        val permissions = mutableListOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-//            Manifest.permission.BLUETOOTH,
-//            Manifest.permission.BLUETOOTH_ADMIN,
-        )
+    private fun requiredPermissions(): Array<String> {
+        val permissions = mutableListOf<String>()
+
+        // Only the BLE scan needs location, not the paired devices nor printing
+        if (isScan && isBle) permissions.add(Manifest.permission.ACCESS_FINE_LOCATION)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             permissions.add(Manifest.permission.BLUETOOTH_SCAN)
             permissions.add(Manifest.permission.BLUETOOTH_CONNECT)
         }
+        return permissions.toTypedArray()
+    }
 
-        if (!hasPermissions(context, *permissions.toTypedArray())) {
-            Log.d(TAG, "")
-            ActivityCompat.requestPermissions(currentActivity!!, permissions.toTypedArray(), PERMISSION_ALL)
-            return false
+    private fun checkPermissions(): Boolean {
+        val permissions = requiredPermissions()
+
+        if (hasPermissions(context, *permissions)) return true
+
+        // Android cancels a request made while another one is open
+        if (!isPermissionPromptOpen) {
+            val activity = currentActivity!!
+            isPermissionPromptOpen = true
+            ActivityCompat.requestPermissions(activity, permissions, PERMISSION_ALL)
         }
-        return true
+        return false
     }
 
     private fun hasPermissions(context: Context?, vararg permissions: String?): Boolean {
@@ -465,10 +505,8 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
                 requestPermissionBT = false
 
                 Log.d(TAG, "PERMISSION_ENABLE_BLUETOOTH PERMISSION_GRANTED resultCode $resultCode")
-                if (resultCode == Activity.RESULT_OK)
-                    if (isScan)
-                        if (isBle) bluetoothService.scanBleDevice(channel!!) else bluetoothService.scanBluDevice(channel!!)
-
+                if (resultCode == Activity.RESULT_OK) resumeScan()
+                else failScan(ERROR_BLUETOOTH_OFF, "Bluetooth is off")
             }
         }
         return true
@@ -479,7 +517,10 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
         when (requestCode) {
 
             PERMISSION_ALL -> {
-                var grant = true
+                isPermissionPromptOpen = false
+
+                // Empty when the request was cancelled
+                var grant = grantResults.isNotEmpty()
                 grantResults.forEach { permission ->
 
                     val permissionGranted = grantResults.isNotEmpty() &&
@@ -490,9 +531,11 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
                 }
                 if (!grant) {
                     Toast.makeText(context, R.string.not_permissions, Toast.LENGTH_LONG).show()
+                    failScan(ERROR_PERMISSION_DENIED, "Bluetooth permission denied")
+                } else if (pendingScan != null) {
+                    resumeScan()
                 } else {
-                    if (verifyIsBluetoothIsOn() && isScan)
-                        if (isBle) bluetoothService.scanBleDevice(channel!!) else bluetoothService.scanBluDevice(channel!!)
+                    verifyIsBluetoothIsOn()
                 }
                 return true
             }
@@ -503,6 +546,9 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
     companion object {
         const val PERMISSION_ALL = 1
         const val PERMISSION_ENABLE_BLUETOOTH = 999
+        const val ERROR_BLUETOOTH_OFF = "BLUETOOTH_OFF"
+        const val ERROR_PERMISSION_DENIED = "PERMISSION_DENIED"
+        const val ERROR_NOT_FOUND = "NOT_FOUND"
         const val methodChannel = "com.sersoluciones.flutter_pos_printer_platform"
         const val eventChannelBT = "com.sersoluciones.flutter_pos_printer_platform/bt_state"
         const val eventChannelUSB = "com.sersoluciones.flutter_pos_printer_platform/usb_state"

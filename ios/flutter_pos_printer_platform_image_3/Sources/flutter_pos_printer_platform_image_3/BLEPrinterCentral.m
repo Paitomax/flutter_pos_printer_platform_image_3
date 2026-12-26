@@ -63,6 +63,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
     CBCentralManager *_central;
     NSMutableDictionary<NSString *, CBPeripheral *> *_discovered;
     BOOL _userScanning;
+    void (^_scanStartCompletion)(NSError *_Nullable);
     NSString *_scanTargetIdentifier;
 
     BLEPrinterConnectionState _state;
@@ -72,7 +73,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
     NSUInteger _pendingCharacteristicDiscoveries;
 
     NSString *_connectIdentifier;
-    NSMutableArray<void (^)(BOOL)> *_connectCompletions;
+    NSMutableArray<void (^)(NSError *_Nullable)> *_connectCompletions;
     NSUInteger _connectAttempt;
 
     NSMutableArray<BLEPrinterWriteJob *> *_writeQueue;
@@ -119,22 +120,51 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
 
 #pragma mark - Scan
 
-- (void)startScan {
+- (void)startScanWithCompletion:(void (^)(NSError *_Nullable))completion {
+    [self finishScanStartWithError:nil];
     _userScanning = YES;
+    _scanStartCompletion = [completion copy];
+
     CBCentralManager *central = [self central];
-    if (central.state != CBManagerStatePoweredOn) {
-        return;
-    }
     // A running scan does not report again the printers it already found.
-    if (central.isScanning) {
+    if (central.state == CBManagerStatePoweredOn && central.isScanning) {
         [central stopScan];
     }
-    [self updateScanning];
+    [self continueScanStart];
+}
+
+- (void)continueScanStart {
+    if (_scanStartCompletion == nil) {
+        return;
+    }
+    switch (_central.state) {
+        case CBManagerStatePoweredOn:
+            [self updateScanning];
+            [self finishScanStartWithError:nil];
+            break;
+        case CBManagerStateUnknown:
+        case CBManagerStateResetting:
+            // Continues in centralManagerDidUpdateState:.
+            break;
+        default:
+            _userScanning = NO;
+            [self finishScanStartWithError:[self bluetoothUnavailableError]];
+            break;
+    }
+}
+
+- (void)finishScanStartWithError:(nullable NSError *)error {
+    void (^completion)(NSError *_Nullable) = _scanStartCompletion;
+    _scanStartCompletion = nil;
+    if (completion != nil) {
+        completion(error);
+    }
 }
 
 - (void)stopScan {
     _userScanning = NO;
     [self updateScanning];
+    [self finishScanStartWithError:nil];
 }
 
 - (void)updateScanning {
@@ -151,16 +181,16 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
 
 #pragma mark - Connect
 
-- (void)connectToIdentifier:(NSString *)identifier completion:(void (^)(BOOL))completion {
+- (void)connectToIdentifier:(NSString *)identifier completion:(void (^)(NSError *_Nullable))completion {
     NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:identifier];
     if (uuid == nil) {
         NSLog(@"[BLEPrinterCentral] Invalid printer identifier: %@", identifier);
-        completion(NO);
+        completion([self errorWithCode:BLEPrinterErrorConnectFailed description:@"Invalid printer identifier"]);
         return;
     }
 
     if (self.isConnected && [_peripheral.identifier isEqual:uuid]) {
-        completion(YES);
+        completion(nil);
         return;
     }
 
@@ -169,7 +199,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
             [_connectCompletions addObject:[completion copy]];
             return;
         }
-        [self finishConnect:NO];
+        [self finishConnectWithError:[self disconnectedError]];
     }
     [self closeLink];
     [self finishDisconnect];
@@ -187,7 +217,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
             return;
         }
         NSLog(@"[BLEPrinterCentral] Connection timed out: %@", identifier);
-        [strongSelf finishConnect:NO];
+        [strongSelf finishConnectWithError:[strongSelf connectTimeoutError]];
     });
 
     switch ([self central].state) {
@@ -200,7 +230,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
             break;
         default:
             NSLog(@"[BLEPrinterCentral] Bluetooth unavailable (state %ld)", (long)_central.state);
-            [self finishConnect:NO];
+            [self finishConnectWithError:[self bluetoothUnavailableError]];
             break;
     }
 }
@@ -227,22 +257,45 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
     [_central connectPeripheral:peripheral options:nil];
 }
 
-- (void)finishConnect:(BOOL)connected {
-    NSArray<void (^)(BOOL)> *completions = [_connectCompletions copy];
+- (void)finishConnectWithError:(nullable NSError *)error {
+    NSArray<void (^)(NSError *_Nullable)> *completions = [_connectCompletions copy];
     [_connectCompletions removeAllObjects];
     _connectIdentifier = nil;
     _connectAttempt++;
     _scanTargetIdentifier = nil;
     [self updateScanning];
 
-    if (!connected) {
+    if (error != nil) {
         [self closeLink];
     }
-    [self notifyState:connected ? BLEPrinterConnectionStateConnected : BLEPrinterConnectionStateNone];
+    [self notifyState:error == nil ? BLEPrinterConnectionStateConnected : BLEPrinterConnectionStateNone];
 
-    for (void (^completion)(BOOL) in completions) {
-        completion(connected);
+    for (void (^completion)(NSError *_Nullable) in completions) {
+        completion(error);
     }
+}
+
+- (NSError *)bluetoothUnavailableError {
+    switch (_central.state) {
+        case CBManagerStatePoweredOff:
+            return [self errorWithCode:BLEPrinterErrorBluetoothOff description:@"Bluetooth is off"];
+        case CBManagerStateUnauthorized:
+            return [self errorWithCode:BLEPrinterErrorPermissionDenied description:@"Bluetooth permission denied"];
+        default:
+            return [self errorWithCode:BLEPrinterErrorConnectFailed description:@"Bluetooth is unavailable"];
+    }
+}
+
+// iOS never gives up on a connection by itself, so a printer that is off, out
+// of range or connected to another device only shows up as a timeout.
+- (NSError *)connectTimeoutError {
+    if (_central.state != CBManagerStatePoweredOn) {
+        return [self bluetoothUnavailableError];
+    }
+    if (_peripheral.state == CBPeripheralStateConnected) {
+        return [self errorWithCode:BLEPrinterErrorConnectFailed description:@"Printer did not finish connecting"];
+    }
+    return [self errorWithCode:BLEPrinterErrorNotFound description:@"Printer not found"];
 }
 
 - (nullable CBCharacteristic *)findWriteCharacteristic:(CBPeripheral *)peripheral {
@@ -399,7 +452,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
 
 - (void)disconnectWithCompletion:(void (^)(void))completion {
     if (_connectIdentifier != nil) {
-        [self finishConnect:NO];
+        [self finishConnectWithError:[self disconnectedError]];
     }
 
     CBPeripheral *peripheral = _peripheral;
@@ -427,7 +480,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
         if (strongSelf == nil || strongSelf->_disconnectAttempt != attempt) {
             return;
         }
-        [strongSelf handleLinkLost];
+        [strongSelf handleLinkLostWithError:[strongSelf disconnectedError]];
     });
 }
 
@@ -464,10 +517,11 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
     }
 }
 
-- (void)handleLinkLost {
+/// [error] is reported only when the link was still being established.
+- (void)handleLinkLostWithError:(NSError *)error {
     [self clearLink];
     if (_connectIdentifier != nil) {
-        [self finishConnect:NO];
+        [self finishConnectWithError:error];
     } else {
         [self notifyState:BLEPrinterConnectionStateNone];
     }
@@ -494,9 +548,16 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
     return [self errorWithCode:BLEPrinterErrorDisconnected description:@"Printer disconnected"];
 }
 
+- (NSError *)connectFailedError:(nullable NSError *)cause {
+    return [self errorWithCode:BLEPrinterErrorConnectFailed
+                   description:cause.localizedDescription ?: @"Printer connection failed"];
+}
+
 #pragma mark - CBCentralManagerDelegate
 
 - (void)centralManagerDidUpdateState:(CBCentralManager *)central {
+    [self continueScanStart];
+
     if (central.state == CBManagerStatePoweredOn) {
         [self updateScanning];
         if (_connectIdentifier != nil && _peripheral == nil && _scanTargetIdentifier == nil) {
@@ -509,7 +570,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
     // report the disconnection.
     [_discovered removeAllObjects];
     if (_peripheral != nil || _connectIdentifier != nil) {
-        [self handleLinkLost];
+        [self handleLinkLostWithError:[self bluetoothUnavailableError]];
     }
 }
 
@@ -546,7 +607,7 @@ didFailToConnectPeripheral:(CBPeripheral *)peripheral
         return;
     }
     NSLog(@"[BLEPrinterCentral] Failed to connect: %@", error);
-    [self handleLinkLost];
+    [self handleLinkLostWithError:[self connectFailedError:error]];
 }
 
 - (void)centralManager:(CBCentralManager *)central
@@ -567,7 +628,7 @@ didDisconnectPeripheral:(CBPeripheral *)peripheral
     if (error != nil) {
         NSLog(@"[BLEPrinterCentral] Printer disconnected: %@", error);
     }
-    [self handleLinkLost];
+    [self handleLinkLostWithError:[self connectFailedError:error]];
 }
 
 #pragma mark - CBPeripheralDelegate
@@ -578,7 +639,7 @@ didDisconnectPeripheral:(CBPeripheral *)peripheral
     }
     if (error != nil || peripheral.services.count == 0) {
         NSLog(@"[BLEPrinterCentral] Service discovery failed: %@", error);
-        [self finishConnect:NO];
+        [self finishConnectWithError:[self connectFailedError:error]];
         return;
     }
 
@@ -601,7 +662,8 @@ didDiscoverCharacteristicsForService:(CBService *)service
     CBCharacteristic *characteristic = [self findWriteCharacteristic:peripheral];
     if (characteristic == nil) {
         NSLog(@"[BLEPrinterCentral] No writable characteristic found on %@", peripheral.name);
-        [self finishConnect:NO];
+        [self finishConnectWithError:[self errorWithCode:BLEPrinterErrorConnectFailed
+                                             description:@"Device does not accept print data"]];
         return;
     }
 
@@ -621,7 +683,7 @@ didDiscoverCharacteristicsForService:(CBService *)service
         }
     }
 
-    [self finishConnect:YES];
+    [self finishConnectWithError:nil];
 }
 
 - (void)peripheral:(CBPeripheral *)peripheral

@@ -19,6 +19,32 @@ class BluetoothPrinterInput extends BasePrinterInput {
   });
 }
 
+/// Why a Bluetooth connection or search failed.
+enum BluetoothPrinterError {
+  /// Bluetooth is turned off.
+  bluetoothOff('BLUETOOTH_OFF'),
+
+  /// The app is not allowed to use Bluetooth.
+  permissionDenied('PERMISSION_DENIED'),
+
+  /// The printer did not answer the connection: it is off, out of range or
+  /// connected to another device.
+  notFound('NOT_FOUND'),
+
+  /// Any other reason.
+  unknown();
+
+  const BluetoothPrinterError([this._code]);
+
+  /// Error code the platform reports for this reason.
+  final String? _code;
+
+  static BluetoothPrinterError from(Object error) => values.firstWhere(
+        (value) => error is PlatformException && value._code == error.code,
+        orElse: () => unknown,
+      );
+}
+
 class BluetoothPrinterDevice {
   final String? address;
 
@@ -112,56 +138,61 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
     return [];
   }
 
-  /// Starts a scan for Bluetooth Low Energy devices
-  /// Timeout closes the stream after a specified [Duration]
-  /// this device is low energy [isBle]
+  /// Searches for Bluetooth printers: devices paired in the system settings on
+  /// Android, or nearby devices when [isBle] and on iOS.
+  ///
+  /// Waits for the user to answer the permission prompt (and, on Android, the
+  /// prompt to turn on Bluetooth) and only then counts [timeout]. The paired
+  /// devices come all at once, so that search ends right away. When the search
+  /// cannot run, the stream just ends and [lastDiscoveryError] tells why.
   Stream<PrinterDevice> discovery({
     bool isBle = false,
     Duration? timeout = const Duration(seconds: 7),
   }) async* {
-    final killStreams = <Stream>[];
-    killStreams.add(_stopScanPill);
-    killStreams.add(Rx.timer(null, timeout!));
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+
+    _lastDiscoveryError = null;
     // Clear scan results list
     _scanResults.add(<PrinterDevice>[]);
 
-    if (Platform.isAndroid) {
-      isBle ? flutterPrinterChannel.invokeMethod('getBluetoothLeList') : flutterPrinterChannel.invokeMethod('getBluetoothList');
+    final List<dynamic>? pairedDevices;
+    try {
+      pairedDevices = await _startSearch(isBle: isBle);
+    } catch (e) {
+      _lastDiscoveryError = BluetoothPrinterError.from(e);
+      print('[BluetoothPrinterConnector] discovery error: $e');
+      return;
+    }
 
-      await for (dynamic data in _methodStream
-          .where((m) => m.method == "ScanResult")
-          .map((m) => m.arguments)
-          .takeUntil(Rx.merge(killStreams))
-          // .takeUntil(TimerStream(3, Duration(seconds: 5)))
-          .doOnDone(stopScan)
-          .map((message) => message)) {
-        var device = PrinterDevice(name: data['name'] as String, address: data['address'] as String?);
-        if (!_addDevice(device)) continue;
-        yield device;
-      }
-    } else if (Platform.isIOS) {
-      try {
-        await iosChannel.invokeMethod('startScan');
-      } catch (e) {
-        print('Error starting scan.');
-        _stopScanPill.add(null);
-        _isScanning.add(false);
-        throw e;
-      }
-
-      await for (dynamic data in _methodStream
-          .where((m) => m.method == "ScanResult")
-          .map((m) => m.arguments)
-          .takeUntil(Rx.merge(killStreams))
-          .doOnDone(stopScan)
-          .map((message) => message)) {
-        print('Scan result: $data');
+    if (pairedDevices != null) {
+      for (dynamic data in pairedDevices) {
         final device = PrinterDevice(name: data['name'] as String, address: data['address'] as String?);
-        if (!_addDevice(device)) continue;
-        yield device;
+        if (_addDevice(device)) yield device;
       }
+      return;
+    }
+
+    await for (dynamic data in _methodStream
+        .where((m) => m.method == "ScanResult")
+        .map((m) => m.arguments)
+        .takeUntil(Rx.merge(<Stream>[_stopScanPill, Rx.timer(null, timeout!)]))
+        .doOnDone(stopScan)) {
+      final device = PrinterDevice(name: data['name'] as String, address: data['address'] as String?);
+      if (_addDevice(device)) yield device;
     }
   }
+
+  /// Completes when the search is running, with the devices when they are
+  /// already known. Fails when it cannot run.
+  Future<List<dynamic>?> _startSearch({required bool isBle}) {
+    if (Platform.isIOS) return iosChannel.invokeMethod('startScan');
+    return flutterPrinterChannel.invokeMethod(isBle ? 'getBluetoothLeList' : 'getBluetoothList');
+  }
+
+  /// Why the last [discovery] could not run. Null when it ran, even if it found
+  /// no device.
+  BluetoothPrinterError? get lastDiscoveryError => _lastDiscoveryError;
+  BluetoothPrinterError? _lastDiscoveryError;
 
   bool _addDevice(PrinterDevice device) {
     bool isDeviceAdded = true;
@@ -190,6 +221,7 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
   }
 
   Future<bool> _connect({BluetoothPrinterInput? model}) async {
+    _confirmsWrites = false;
     if (Platform.isAndroid) {
       Map<String, dynamic> params = {
         "address": model?.address ?? address,
@@ -274,11 +306,20 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
     }
   }
 
+  /// Why the last [connect] returned false. Null when it connected.
+  BluetoothPrinterError? get lastConnectError => _lastConnectError;
+  BluetoothPrinterError? _lastConnectError;
+
   @override
   Future<bool> connect(BluetoothPrinterInput model) async {
+    _lastConnectError = null;
     try {
-      return await _connect(model: model);
+      final connected = await _connect(model: model);
+      if (!connected) _lastConnectError = BluetoothPrinterError.unknown;
+      return connected;
     } catch (e) {
+      _lastConnectError = BluetoothPrinterError.from(e);
+      print('[BluetoothPrinterConnector] connect error: $e');
       return false;
     }
   }

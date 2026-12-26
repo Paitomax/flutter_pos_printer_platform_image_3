@@ -14,6 +14,10 @@ typedef NS_ERROR_ENUM(BLEPrinterErrorDomain, BLEPrinterError) {
     BLEPrinterErrorNotConnected = 1,
     BLEPrinterErrorDisconnected = 2,
     BLEPrinterErrorWriteTimeout = 3,
+    BLEPrinterErrorBluetoothOff = 4,
+    BLEPrinterErrorPermissionDenied = 5,
+    BLEPrinterErrorNotFound = 6,
+    BLEPrinterErrorConnectFailed = 7,
 };
 
 /// BLE link to a thermal printer. Every method must be called on the main
@@ -29,12 +33,16 @@ typedef NS_ERROR_ENUM(BLEPrinterErrorDomain, BLEPrinterError) {
 /// link right away can drop the last chunks.
 @property(nonatomic, readonly) BOOL confirmsWrites;
 
-- (void)startScan;
+/// Completes with nil when the search is running. Otherwise the error tells why
+/// it cannot run. On first use, waits for the user to answer the Bluetooth
+/// permission prompt.
+- (void)startScanWithCompletion:(void (^)(NSError *_Nullable error))completion;
 - (void)stopScan;
 
-/// Completes with YES only when the printer is connected and its write
-/// characteristic was found, so data can be sent right away.
-- (void)connectToIdentifier:(NSString *)identifier completion:(void (^)(BOOL connected))completion;
+/// Completes with nil only when the printer is connected and its write
+/// characteristic was found, so data can be sent right away. Otherwise the
+/// error tells why it did not connect.
+- (void)connectToIdentifier:(NSString *)identifier completion:(void (^)(NSError *_Nullable error))completion;
 
 /// Completes with nil only after every byte was sent, each chunk confirmed by
 /// the printer when its characteristic supports write with response.

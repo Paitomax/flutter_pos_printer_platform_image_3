@@ -2,7 +2,6 @@ package com.sersoluciones.flutter_pos_printer_platform.bluetooth
 
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
@@ -66,32 +65,12 @@ class BluetoothService(private var bluetoothHandler: Handler?) {
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
-    // Scan bluetooth
+    // Paired devices
     ////////////////////////////////////////////////////////////////////////////////////////////////
-    fun scanBluDevice(mChannel: MethodChannel) {
-        val list = ArrayList<HashMap<*, *>>()
-        bluetoothHandler?.obtainMessage(BluetoothConstants.MESSAGE_START_SCANNING, -1, -1)
-            ?.sendToTarget()
-        val pairedDevices: Set<BluetoothDevice>? = mBluetoothAdapter.bondedDevices
-        pairedDevices?.forEach { device ->
-            val deviceName =
-                if (device.name == null) device.address else device.name
-            val deviceHardwareAddress = device.address // MAC address
-            val deviceMap: HashMap<String?, String?> = HashMap()
-            deviceMap["name"] = deviceName
-            deviceMap["address"] = deviceHardwareAddress
-            list.add(deviceMap)
-            Log.d(TAG, "deviceName $deviceName deviceHardwareAddress $deviceHardwareAddress")
-
-            mChannel.invokeMethod("ScanResult", deviceMap)
-
-//            currentActivity?.runOnUiThread { channel.invokeMethod("ScanResult", deviceMap) }
-//            devicesSink?.success(deviceMap)
+    fun pairedDevices(): List<Map<String, String?>> =
+        mBluetoothAdapter.bondedDevices.orEmpty().map { device ->
+            mapOf("name" to (device.name ?: device.address), "address" to device.address)
         }
-
-        bluetoothHandler?.obtainMessage(BluetoothConstants.MESSAGE_STOP_SCANNING, -1, -1)
-            ?.sendToTarget()
-    }
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
     // Scan ble
