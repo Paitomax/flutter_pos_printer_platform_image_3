@@ -1,4 +1,4 @@
-#import "FlutterPosPrinterPlatformPlugin.h"
+#import "./include/flutter_pos_printer_platform_image_3/FlutterPosPrinterPlatformPlugin.h"
 #import "BLEPrinterCentral.h"
 
 @interface FlutterPosPrinterPlatformPlugin ()

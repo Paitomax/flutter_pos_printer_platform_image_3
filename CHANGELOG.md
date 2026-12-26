@@ -1,3 +1,11 @@
+## 1.2.12
+
+* iOS: Swift Package Manager support. The sources moved from `ios/Classes` to
+  `ios/flutter_pos_printer_platform_image_3/Sources`; CocoaPods still works.
+* iOS: added a privacy manifest declaring the use of `systemUptime` (reason
+  `35F9.1`, elapsed time for the connection and write timeouts).
+* iOS: removed the unused `SwiftFlutterPosPrinterPlatformPlugin` class.
+
 ## 1.2.11
 
 * iOS: Bluetooth printing no longer goes through the GSDK binary. The plugin
