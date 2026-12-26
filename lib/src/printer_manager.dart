@@ -52,7 +52,7 @@ class PrinterManager {
 
   Future<bool> disconnect({required PrinterType type, int? delayMs}) async {
     if (type == PrinterType.bluetooth && (Platform.isIOS || Platform.isAndroid)) {
-      return await bluetoothPrinterConnector.disconnect();
+      return await bluetoothPrinterConnector.disconnect(delayMs: delayMs);
     } else if (type == PrinterType.usb && (Platform.isAndroid || Platform.isWindows)) {
       return await usbPrinterConnector.disconnect(delayMs: delayMs);
     } else {

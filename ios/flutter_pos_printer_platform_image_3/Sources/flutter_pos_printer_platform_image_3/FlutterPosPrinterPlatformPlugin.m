@@ -47,6 +47,8 @@
     result(@(YES));
   } else if ([@"isConnected" isEqualToString:call.method]) {
     result(@(self.central.isConnected));
+  } else if ([@"confirmsWrites" isEqualToString:call.method]) {
+    result(@(self.central.confirmsWrites));
   } else if ([@"isOn" isEqualToString:call.method]) {
     result(@(YES));
   } else if ([@"startScan" isEqualToString:call.method]) {

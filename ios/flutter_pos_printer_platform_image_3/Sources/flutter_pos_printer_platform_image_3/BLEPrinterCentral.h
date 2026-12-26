@@ -24,6 +24,11 @@ typedef NS_ERROR_ENUM(BLEPrinterErrorDomain, BLEPrinterError) {
 @property(nonatomic, copy, nullable) void (^onStateChange)(BLEPrinterConnectionState state);
 @property(nonatomic, readonly) BOOL isConnected;
 
+/// YES when the connected printer confirms each chunk it receives. When NO, a
+/// finished write only means the data was handed to the system: closing the
+/// link right away can drop the last chunks.
+@property(nonatomic, readonly) BOOL confirmsWrites;
+
 - (void)startScan;
 - (void)stopScan;
 

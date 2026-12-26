@@ -1,3 +1,11 @@
+## 1.2.13
+
+* iOS: `PrinterManager.disconnect` now passes `delayMs` to the Bluetooth
+  connector. It was ignored, so every disconnect waited 1 second.
+* iOS: added `BluetoothPrinterConnector.confirmsWrites`, which tells whether the
+  connected printer confirms each chunk. When it does, the app does not need
+  pauses between sends.
+
 ## 1.2.12
 
 * iOS: Swift Package Manager support. The sources moved from `ios/Classes` to

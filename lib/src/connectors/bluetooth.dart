@@ -199,11 +199,19 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
       return await flutterPrinterChannel.invokeMethod('onStartConnection', params);
     } else if (Platform.isIOS) {
       Map<String, dynamic> params = {"name": model?.name ?? name, "address": model?.address ?? address};
-      final result = await iosChannel.invokeMethod('connect', params);
-      return result ?? false;
+      final connected = await iosChannel.invokeMethod<bool>('connect', params) ?? false;
+      _confirmsWrites = connected && (await iosChannel.invokeMethod<bool>('confirmsWrites') ?? false);
+      return connected;
     }
     return false;
   }
+
+  /// Whether the printer confirms each chunk it receives, known after
+  /// [connect]. When false, a finished [send] only means the data was handed to
+  /// the system: pause between sends and before [disconnect], or the printer can
+  /// miss part of it. Always false on Android, where writes are not confirmed.
+  bool get confirmsWrites => _confirmsWrites;
+  bool _confirmsWrites = false;
 
   /// Gets the current state of the Bluetooth module
   Stream<BTStatus> get currentStatus async* {
@@ -221,6 +229,7 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
     }*/
   }
 
+  /// [delayMs]: milliseconds to wait after the link is closed, iOS only
   @override
   Future<bool> disconnect({int? delayMs}) async {
     if (Platform.isAndroid) {

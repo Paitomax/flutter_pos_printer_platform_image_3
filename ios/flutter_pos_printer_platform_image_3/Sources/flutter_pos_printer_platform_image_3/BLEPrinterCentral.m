@@ -113,6 +113,10 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
            _peripheral.state == CBPeripheralStateConnected;
 }
 
+- (BOOL)confirmsWrites {
+    return self.isConnected && _writeType == CBCharacteristicWriteWithResponse;
+}
+
 #pragma mark - Scan
 
 - (void)startScan {
