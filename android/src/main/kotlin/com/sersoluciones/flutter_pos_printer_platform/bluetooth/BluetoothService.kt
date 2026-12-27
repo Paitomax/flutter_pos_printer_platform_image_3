@@ -67,9 +67,13 @@ class BluetoothService(private var bluetoothHandler: Handler?) {
     ////////////////////////////////////////////////////////////////////////////////////////////////
     // Paired devices
     ////////////////////////////////////////////////////////////////////////////////////////////////
-    fun pairedDevices(): List<Map<String, String?>> =
+    fun pairedDevices(): List<Map<String, Any?>> =
         mBluetoothAdapter.bondedDevices.orEmpty().map { device ->
-            mapOf("name" to (device.name ?: device.address), "address" to device.address)
+            mapOf(
+                "name" to (device.name ?: device.address),
+                "address" to device.address,
+                "deviceClass" to device.bluetoothClass?.deviceClass,
+            )
         }
 
     ////////////////////////////////////////////////////////////////////////////////////////////////

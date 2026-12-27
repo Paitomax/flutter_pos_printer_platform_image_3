@@ -1,3 +1,16 @@
+## 1.2.15
+
+* Android and iOS: added `PrinterDevice.kind`, which tells what each device found
+  by the Bluetooth `discovery` is: `printer`, `other` or `unknown`. Use it to
+  sort the devices, not to hide them: some printers do not identify themselves.
+  * Android: from the class each paired device declares.
+  * iOS: `printer` when the device announces a service known from thermal
+    printers, `unknown` otherwise. A device is reported again when it only
+    announces the service after being found.
+* iOS: canceling `discovery` stops the scan right away. Before, it went on until
+  the next device or the timeout, and a search started in the meantime ended with
+  no devices.
+
 ## 1.2.14
 
 * Android and iOS: added `BluetoothPrinterConnector.lastConnectError`, which

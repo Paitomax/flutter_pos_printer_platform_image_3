@@ -24,7 +24,9 @@ typedef NS_ERROR_ENUM(BLEPrinterErrorDomain, BLEPrinterError) {
 /// thread; every block is called on the main thread.
 @interface BLEPrinterCentral : NSObject
 
-@property(nonatomic, copy, nullable) void (^onDiscover)(CBPeripheral *peripheral);
+/// Can be called more than once for the same peripheral: [services] are the ones
+/// it announced so far.
+@property(nonatomic, copy, nullable) void (^onDiscover)(CBPeripheral *peripheral, NSArray<CBUUID *> *services);
 @property(nonatomic, copy, nullable) void (^onStateChange)(BLEPrinterConnectionState state);
 @property(nonatomic, readonly) BOOL isConnected;
 

@@ -582,7 +582,7 @@ static NSArray<CBUUID *> *NonPrintServiceUUIDs(void) {
     _discovered[identifier] = peripheral;
 
     if (_userScanning && peripheral.name.length > 0 && self.onDiscover != nil) {
-        self.onDiscover(peripheral);
+        self.onDiscover(peripheral, advertisementData[CBAdvertisementDataServiceUUIDsKey] ?: @[]);
     }
 
     if ([identifier isEqualToString:_scanTargetIdentifier]) {

@@ -145,6 +145,9 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
   /// prompt to turn on Bluetooth) and only then counts [timeout]. The paired
   /// devices come all at once, so that search ends right away. When the search
   /// cannot run, the stream just ends and [lastDiscoveryError] tells why.
+  ///
+  /// On iOS, a device is reported again when it only says that it is a printer
+  /// after being found.
   Stream<PrinterDevice> discovery({
     bool isBle = false,
     Duration? timeout = const Duration(seconds: 7),
@@ -166,20 +169,34 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
 
     if (pairedDevices != null) {
       for (dynamic data in pairedDevices) {
-        final device = PrinterDevice(name: data['name'] as String, address: data['address'] as String?);
+        final device = _deviceFrom(data);
         if (_addDevice(device)) yield device;
       }
       return;
     }
 
-    await for (dynamic data in _methodStream
-        .where((m) => m.method == "ScanResult")
-        .map((m) => m.arguments)
-        .takeUntil(Rx.merge(<Stream>[_stopScanPill, Rx.timer(null, timeout!)]))
-        .doOnDone(stopScan)) {
-      final device = PrinterDevice(name: data['name'] as String, address: data['address'] as String?);
-      if (_addDevice(device)) yield device;
+    try {
+      // With await for, a canceled search would only end at the next device or at
+      // the timeout, and would stop the search started in the meantime.
+      yield* _methodStream
+          .where((m) => m.method == "ScanResult")
+          .map((m) => _deviceFrom(m.arguments))
+          .takeUntil(Rx.merge(<Stream>[_stopScanPill, Rx.timer(null, timeout!)]))
+          .where(_addDevice);
+    } finally {
+      await stopScan();
     }
+  }
+
+  PrinterDevice _deviceFrom(dynamic data) {
+    final services = data['services'] as List?;
+    return PrinterDevice(
+      name: data['name'] as String,
+      address: data['address'] as String?,
+      kind: services == null
+          ? PrinterDeviceKind.fromDeviceClass(data['deviceClass'] as int?)
+          : PrinterDeviceKind.fromServices(services.cast<String>()),
+    );
   }
 
   /// Completes when the search is running, with the devices when they are
@@ -194,15 +211,20 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
   BluetoothPrinterError? get lastDiscoveryError => _lastDiscoveryError;
   BluetoothPrinterError? _lastDiscoveryError;
 
+  /// Whether [device] is news: found now, or already found and only now saying
+  /// what it is.
   bool _addDevice(PrinterDevice device) {
-    bool isDeviceAdded = true;
     final list = _scanResults.value;
-    if (!list.any((e) => e.address == device.address))
+    final index = list.indexWhere((e) => e.address == device.address);
+    if (index == -1) {
       list.add(device);
-    else
-      isDeviceAdded = false;
+    } else if (list[index].kind == PrinterDeviceKind.unknown && device.kind != PrinterDeviceKind.unknown) {
+      list[index] = device;
+    } else {
+      return false;
+    }
     _scanResults.add(list);
-    return isDeviceAdded;
+    return true;
   }
 
   /// Start a scan for Bluetooth Low Energy devices

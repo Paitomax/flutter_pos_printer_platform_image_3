@@ -23,10 +23,11 @@
   instance.stateStreamHandler = stateStreamHandler;
 
   BLEPrinterCentral *central = [[BLEPrinterCentral alloc] init];
-  central.onDiscover = ^(CBPeripheral *peripheral) {
+  central.onDiscover = ^(CBPeripheral *peripheral, NSArray<CBUUID *> *services) {
     NSDictionary *device = @{
       @"address": peripheral.identifier.UUIDString,
       @"name": peripheral.name,
+      @"services": [services valueForKey:@"UUIDString"],
     };
     [channel invokeMethod:@"ScanResult" arguments:device];
   };
